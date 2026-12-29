@@ -1,3 +1,4 @@
+
 "use client"
 
 import { useState } from "react"
@@ -6,15 +7,58 @@ import { useRouter } from "next/navigation"
 import type { Client } from "@/types/client"
 import { supabase } from "@/lib/supabase"
 
-type ClientProduct = {
-  id: string
-  name: string
-}
+import ClientPersonalInfo, {
+  type PersonalInfoForm,
+} from "./ClientPersonalInfo"
+
+import ClientHairProfile, {
+  type HairProfileForm,
+} from "./ClientHairProfile"
+
+import ClientProducts, {
+  type ClientProduct,
+} from "./ClientProducts"
+
+import ClientNotes from "./ClientNotes"
 
 type ClientProfileManagerProps = {
   initialClient: Client
   initialProducts: ClientProduct[]
 }
+
+type ClientProfileForm =
+  PersonalInfoForm &
+  HairProfileForm & {
+    notes: string
+  }
+
+type ProfileTab =
+  | "personal"
+  | "hair"
+  | "products"
+  | "notes"
+
+const tabs: {
+  id: ProfileTab
+  label: string
+}[] = [
+  {
+    id: "personal",
+    label: "Personal Information",
+  },
+  {
+    id: "hair",
+    label: "Hair Profile",
+  },
+  {
+    id: "products",
+    label: "Products",
+  },
+  {
+    id: "notes",
+    label: "Notes",
+  },
+]
 
 export default function ClientProfileManager({
   initialClient,
@@ -22,124 +66,167 @@ export default function ClientProfileManager({
 }: ClientProfileManagerProps) {
   const router = useRouter()
 
-  const [products, setProducts] =
-    useState<ClientProduct[]>(initialProducts)
+  const [activeTab, setActiveTab] =
+    useState<ProfileTab>("personal")
 
-  const [newProduct, setNewProduct] = useState("")
-  const [productMessage, setProductMessage] = useState("")
-  const [isAddingProduct, setIsAddingProduct] = useState(false)
+  const [form, setForm] =
+    useState<ClientProfileForm>({
+      name: initialClient.name,
+      date_of_birth:
+        initialClient.date_of_birth ?? "",
+      phone: initialClient.phone ?? "",
+      email: initialClient.email ?? "",
+      home_phone: initialClient.home_phone ?? "",
+      work_phone: initialClient.work_phone ?? "",
+      address: initialClient.address ?? "",
+      city: initialClient.city ?? "",
+      state: initialClient.state ?? "",
+      zip_code: initialClient.zip_code ?? "",
+      occupation: initialClient.occupation ?? "",
+      employer: initialClient.employer ?? "",
+      preferred_appointment_day:
+        initialClient.preferred_appointment_day ?? "",
+      preferred_appointment_time:
+        initialClient.preferred_appointment_time ?? "",
+      allergies: initialClient.allergies ?? "",
+      referred_by: initialClient.referred_by ?? "",
+      client_remarks:
+        initialClient.client_remarks ?? "",
+      curl_type: initialClient.curl_type ?? "",
+      porosity: initialClient.porosity ?? "",
+      notes: initialClient.notes ?? "",
+    })
 
-  const [phone, setPhone] = useState(
-    initialClient.phone ?? ""
-  )
-
-  const [notes, setNotes] = useState(
-    initialClient.notes ?? ""
-  )
-
-  const [curlType, setCurlType] = useState(
-    initialClient.curl_type ?? ""
-  )
-
-  const [porosity, setPorosity] = useState(
-    initialClient.porosity ?? ""
-  )
+  const [savedForm, setSavedForm] = useState(form)
 
   const [isSaving, setIsSaving] = useState(false)
   const [saveMessage, setSaveMessage] = useState("")
+  const [saveError, setSaveError] = useState("")
 
   const [isDeleting, setIsDeleting] = useState(false)
   const [deleteMessage, setDeleteMessage] = useState("")
 
-  async function handleSaveClient() {
-    setIsSaving(true)
-    setSaveMessage("")
+  const hasUnsavedChanges = (
+    Object.keys(form) as (keyof ClientProfileForm)[]
+  ).some((field) => form[field] !== savedForm[field])
 
-    const { error } = await supabase
-      .from("clients")
-      .update({
-        phone: phone.trim() || null,
-        curl_type: curlType.trim() || null,
-        porosity: porosity.trim() || null,
-        notes: notes.trim() || null,
-      })
-      .eq("id", initialClient.id)
+  const initials = form.name
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((word) => word.charAt(0).toUpperCase())
+    .join("")
 
-    if (error) {
-      console.error(error)
-      setSaveMessage("Failed to save changes.")
-      setIsSaving(false)
-      return
-    }
-
-    setSaveMessage("Changes saved.")
-    setIsSaving(false)
-  }
-
-  async function handleAddProduct() {
-    const trimmedProduct = newProduct.trim()
-
-    if (!trimmedProduct) {
-      return
-    }
-
-    setIsAddingProduct(true)
-    setProductMessage("")
-
-    const { data: product, error } = await supabase
-      .from("client_products")
-      .insert({
-        client_id: initialClient.id,
-        name: trimmedProduct,
-      })
-      .select("id, name")
-      .single()
-
-    if (error) {
-      console.error(error)
-      setProductMessage("Failed to add product.")
-      setIsAddingProduct(false)
-      return
-    }
-
-    setProducts((currentProducts) => [
-      ...currentProducts,
-      product,
-    ])
-
-    setNewProduct("")
-    setProductMessage("Product added.")
-    setIsAddingProduct(false)
-  }
-
-  async function handleRemoveProduct(
-    productToRemove: ClientProduct
+  function updateField(
+    field: keyof ClientProfileForm,
+    value: string
   ) {
-    setProductMessage("")
+    setForm((currentForm) => ({
+      ...currentForm,
+      [field]: value,
+    }))
 
-    const { error } = await supabase
-      .from("client_products")
-      .delete()
-      .eq("id", productToRemove.id)
+    setSaveMessage("")
+    setSaveError("")
+  }
 
-    if (error) {
-      console.error(error)
-      setProductMessage("Failed to remove product.")
+  async function handleSaveClient() {
+    if (isSaving || isDeleting) {
       return
     }
 
-    setProducts((currentProducts) =>
-      currentProducts.filter(
-        (product) => product.id !== productToRemove.id
+    setSaveMessage("")
+    setSaveError("")
+
+    if (!form.name.trim()) {
+      setSaveError("Client name is required.")
+      setActiveTab("personal")
+      return
+    }
+
+    if (
+      form.email.trim() &&
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(
+        form.email.trim()
       )
+    ) {
+      setSaveError("Please enter a valid email address.")
+      setActiveTab("personal")
+      return
+    }
+
+    setIsSaving(true)
+
+    try {
+      const { data, error } = await supabase
+        .from("clients")
+        .update({
+          name: form.name.trim(),
+          date_of_birth: form.date_of_birth || null,
+          phone: form.phone.trim() || null,
+          email: form.email.trim() || null,
+          home_phone: form.home_phone.trim() || null,
+          work_phone: form.work_phone.trim() || null,
+          address: form.address.trim() || null,
+          city: form.city.trim() || null,
+          state: form.state.trim() || null,
+          zip_code: form.zip_code.trim() || null,
+          occupation: form.occupation.trim() || null,
+          employer: form.employer.trim() || null,
+          preferred_appointment_day:
+            form.preferred_appointment_day || null,
+          preferred_appointment_time:
+            form.preferred_appointment_time || null,
+          allergies: form.allergies.trim() || null,
+          referred_by: form.referred_by.trim() || null,
+          client_remarks:
+            form.client_remarks.trim() || null,
+          curl_type: form.curl_type.trim() || null,
+          porosity: form.porosity.trim() || null,
+          notes: form.notes.trim() || null,
+        })
+        .eq("id", initialClient.id)
+        .select("id")
+        .single()
+
+      if (error || !data) {
+        console.error(error)
+        setSaveError("Failed to save client information.")
+        return
+      }
+
+      setSavedForm({ ...form })
+      setSaveMessage("Client information saved successfully.")
+    } catch (unexpectedError) {
+      console.error(unexpectedError)
+      setSaveError("An unexpected error occurred.")
+    } finally {
+      setIsSaving(false)
+    }
+  }
+
+  function handleDiscardChanges() {
+    const confirmed = window.confirm(
+      "Discard all unsaved profile changes?"
     )
 
-    setProductMessage("Product removed.")
+    if (!confirmed) {
+      return
+    }
+
+    setForm({ ...savedForm })
+    setSaveMessage("")
+    setSaveError("")
   }
 
   async function handleDeleteClient() {
+    if (isDeleting || isSaving) {
+      return
+    }
+
     const confirmed = window.confirm(
-      `Are you sure you want to delete ${initialClient.name}? This cannot be undone.`
+      `Are you sure you want to delete ${savedForm.name}? This action cannot be undone.`
     )
 
     if (!confirmed) {
@@ -149,225 +236,260 @@ export default function ClientProfileManager({
     setIsDeleting(true)
     setDeleteMessage("")
 
-    const { error } = await supabase
-      .from("clients")
-      .delete()
-      .eq("id", initialClient.id)
+    try {
+      const { data, error } = await supabase
+        .from("clients")
+        .delete()
+        .eq("id", initialClient.id)
+        .select("id")
+        .single()
 
-    if (error) {
-      console.error(error)
-      setDeleteMessage("Failed to delete client.")
+      if (error || !data) {
+        console.error(error)
+        setDeleteMessage("Failed to delete client.")
+        return
+      }
+
+      router.push("/dashboard/clients")
+      router.refresh()
+    } catch (unexpectedError) {
+      console.error(unexpectedError)
+      setDeleteMessage("An unexpected error occurred.")
+    } finally {
       setIsDeleting(false)
-      return
     }
-
-    router.push("/dashboard/clients")
-    router.refresh()
   }
 
   return (
-    <>
+    <div className="mx-auto max-w-6xl space-y-6">
+
+      {/* Back Navigation */}
+
       <Link
         href="/dashboard/clients"
-        className="mb-4 inline-flex text-sm font-medium text-zinc-900 hover:text-zinc-950"
+        onClick={(event) => {
+          if (isSaving || isDeleting) {
+            event.preventDefault()
+            return
+          }
+
+          if (
+            hasUnsavedChanges &&
+            !window.confirm(
+              "You have unsaved profile changes. Leave without saving?"
+            )
+          ) {
+            event.preventDefault()
+          }
+        }}
+        className="inline-flex items-center text-sm font-medium text-zinc-700 hover:text-zinc-950"
       >
         ← Back to Clients
       </Link>
 
-      <h1 className="text-3xl font-bold text-zinc-950">
-        {initialClient.name}
-      </h1>
+      {/* Client Header */}
 
-      <div className="mt-4 max-w-md">
-        <label
-          htmlFor="client-phone"
-          className="text-sm font-medium text-zinc-900"
-        >
-          Phone Number
-        </label>
+      <section className="rounded-xl bg-white p-6 shadow">
+        <div className="flex flex-wrap items-center gap-5">
 
-        <input
-          id="client-phone"
-          type="tel"
-          value={phone}
-          onChange={(event) =>
-            setPhone(event.target.value)
-          }
-          className="mt-2 w-full rounded-lg border border-zinc-400 bg-white p-3 text-zinc-950 placeholder:text-zinc-600"
-          placeholder="803-555-0142"
-        />
-      </div>
+          {/* Temporary Profile Avatar */}
 
-      <div className="mt-8 grid gap-6 lg:grid-cols-2">
-        <div className="rounded-xl bg-white p-6 shadow">
-          <h2 className="text-xl font-semibold text-zinc-900">
-            Hair Profile
-          </h2>
-
-          <div className="mt-4 grid gap-4 md:grid-cols-2">
-            <div>
-              <label
-                htmlFor="curl-type"
-                className="text-sm font-medium text-zinc-900"
-              >
-                Curl Type
-              </label>
-
-              <input
-                id="curl-type"
-                type="text"
-                value={curlType}
-                onChange={(event) =>
-                  setCurlType(event.target.value)
-                }
-                className="mt-2 w-full rounded-lg border border-zinc-400 bg-white p-3 text-zinc-950 placeholder:text-zinc-600"
-                placeholder="3A, 3B, 4C..."
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="porosity"
-                className="text-sm font-medium text-zinc-900"
-              >
-                Porosity
-              </label>
-
-              <input
-                id="porosity"
-                type="text"
-                value={porosity}
-                onChange={(event) =>
-                  setPorosity(event.target.value)
-                }
-                className="mt-2 w-full rounded-lg border border-zinc-400 bg-white p-3 text-zinc-950 placeholder:text-zinc-600"
-                placeholder="Low, Medium, High"
-              />
-            </div>
-          </div>
-        </div>
-
-        <div className="rounded-xl bg-white p-6 shadow">
-          <h2 className="text-xl font-semibold text-zinc-900">
-            Products Used
-          </h2>
-
-          <div className="mt-4 flex gap-2">
-            <input
-              id="new-product"
-              type="text"
-              value={newProduct}
-              onChange={(event) =>
-                setNewProduct(event.target.value)
-              }
-              placeholder="Add product"
-              className="min-w-0 flex-1 rounded-lg border border-zinc-400 bg-white p-3 text-zinc-950 placeholder:text-zinc-600"
-            />
-
-            <button
-              type="button"
-              onClick={handleAddProduct}
-              disabled={isAddingProduct}
-              className="rounded-lg bg-zinc-950 px-4 py-2 text-white hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {isAddingProduct ? "Adding..." : "Add"}
-            </button>
+          <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded-full bg-zinc-900 text-2xl font-semibold text-white">
+            {initials || "?"}
           </div>
 
-          {productMessage && (
-            <p className="mt-3 text-sm text-zinc-900">
-              {productMessage}
+          <div className="min-w-0 flex-1">
+            <h1 className="break-words text-3xl font-bold text-zinc-950">
+              {form.name || "Unnamed Client"}
+            </h1>
+
+            <p className="mt-1 text-zinc-700">
+              {form.phone || "No phone number provided"}
             </p>
-          )}
 
-          <div className="mt-6 flex flex-wrap gap-2">
-            {products.length === 0 ? (
-              <p className="text-sm text-zinc-900">
-                No products added yet.
+            {form.email && (
+              <p className="break-words text-sm text-zinc-600">
+                {form.email}
               </p>
-            ) : (
-              products.map((product) => (
-                <div
-                  key={product.id}
-                  className="flex items-center gap-2 rounded-full bg-zinc-950 px-3 py-1 text-sm text-white"
-                >
-                  <span>{product.name}</span>
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handleRemoveProduct(product)
-                    }
-                    className="text-xs text-zinc-300 hover:text-white"
-                    aria-label={`Remove ${product.name}`}
-                  >
-                    ✕
-                  </button>
-                </div>
-              ))
             )}
+
+            <p className="mt-2 text-sm text-zinc-600">
+              Client since{" "}
+              {new Date(
+                initialClient.created_at
+              ).toLocaleDateString("en-US", {
+                month: "long",
+                year: "numeric",
+              })}
+            </p>
           </div>
+
+          {hasUnsavedChanges && (
+            <span className="rounded-full bg-amber-100 px-3 py-1 text-sm font-medium text-amber-800">
+              Unsaved changes
+            </span>
+          )}
         </div>
-      </div>
+      </section>
 
-      <div className="mt-6 rounded-xl bg-white p-6 shadow">
-        <h2 className="text-xl font-semibold text-zinc-900">
-          Client Notes
-        </h2>
+      {/* Profile Navigation */}
 
-        <textarea
-          id="client-notes"
-          value={notes}
-          onChange={(event) =>
-            setNotes(event.target.value)
-          }
-          className="mt-4 min-h-32 w-full rounded-lg border border-zinc-400 bg-white p-3 text-zinc-950 placeholder:text-zinc-600"
-          placeholder="Add client notes..."
-        />
+      <nav
+        aria-label="Client profile sections"
+        className="flex flex-wrap gap-2 rounded-xl bg-white p-2 shadow"
+      >
+        {tabs.map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            aria-pressed={activeTab === tab.id}
+            onClick={() => setActiveTab(tab.id)}
+            className={`rounded-lg px-4 py-3 text-sm font-medium transition-colors ${
+              activeTab === tab.id
+                ? "bg-zinc-950 text-white"
+                : "text-zinc-700 hover:bg-zinc-100"
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </nav>
 
-        <div className="mt-4 flex flex-wrap items-center gap-4">
+      {/* Client Profile Sections */}
+
+      <fieldset
+        disabled={isSaving || isDeleting}
+        className="min-w-0 space-y-6 disabled:opacity-70"
+      >
+        {activeTab === "personal" && (
+          <ClientPersonalInfo
+            form={form}
+            onChange={updateField}
+          />
+        )}
+
+        {activeTab === "hair" && (
+          <ClientHairProfile
+            form={form}
+            onChange={updateField}
+          />
+        )}
+
+        {/* Keep Products mounted when switching tabs */}
+
+        <div hidden={activeTab !== "products"}>
+          <ClientProducts
+            key={initialClient.id}
+            clientId={initialClient.id}
+            initialProducts={initialProducts}
+          />
+        </div>
+
+        {activeTab === "notes" && (
+          <ClientNotes
+            notes={form.notes}
+            onChange={(value) =>
+              updateField("notes", value)
+            }
+          />
+        )}
+      </fieldset>
+
+      {/* Save Feedback */}
+
+      {saveMessage && (
+        <p
+          role="status"
+          className="rounded-lg bg-green-50 p-4 text-sm font-medium text-green-800"
+        >
+          {saveMessage}
+        </p>
+      )}
+
+      {saveError && (
+        <p
+          role="alert"
+          className="rounded-lg bg-red-50 p-4 text-sm font-medium text-red-700"
+        >
+          {saveError}
+        </p>
+      )}
+
+      {/* Save Controls */}
+
+      <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl bg-white p-5 shadow">
+        <div>
+          <p className="font-medium text-zinc-900">
+            {hasUnsavedChanges
+              ? "You have unsaved changes"
+              : "All profile changes saved"}
+          </p>
+
+          <p className="mt-1 text-sm text-zinc-600">
+            Product additions and removals save separately.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap gap-3">
+          <button
+            type="button"
+            onClick={handleDiscardChanges}
+            disabled={
+              !hasUnsavedChanges ||
+              isSaving ||
+              isDeleting
+            }
+            className="rounded-lg border border-zinc-400 bg-white px-4 py-3 text-sm font-medium text-zinc-900 hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            Discard Changes
+          </button>
+
           <button
             type="button"
             onClick={handleSaveClient}
-            disabled={isSaving}
-            className="rounded-lg bg-zinc-950 px-4 py-2 text-white hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50"
+            disabled={
+              !hasUnsavedChanges ||
+              isSaving ||
+              isDeleting
+            }
+            className="rounded-lg bg-zinc-950 px-5 py-3 text-sm font-medium text-white hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-40"
           >
             {isSaving ? "Saving..." : "Save Changes"}
           </button>
-
-          {saveMessage && (
-            <p className="text-sm text-zinc-900">
-              {saveMessage}
-            </p>
-          )}
         </div>
-      </div>
+      </section>
 
-      <div className="mt-6 rounded-xl border border-red-200 bg-red-50 p-6">
-        <h2 className="text-xl font-semibold text-red-900">
-          Delete Client
+      {/* Delete Client */}
+
+      <section className="rounded-xl border border-red-200 bg-white p-6 shadow">
+        <h2 className="text-lg font-semibold text-red-700">
+          Danger Zone
         </h2>
 
-        <p className="mt-2 text-sm text-red-800">
-          Permanently delete this client and all of their
-          products. This action cannot be undone.
+        <p className="mt-2 text-sm text-zinc-700">
+          Permanently delete this client and their
+          associated product records.
+          This action cannot be undone.
         </p>
+
+        {deleteMessage && (
+          <p
+            role="alert"
+            className="mt-3 text-sm text-red-700"
+          >
+            {deleteMessage}
+          </p>
+        )}
 
         <button
           type="button"
           onClick={handleDeleteClient}
-          disabled={isDeleting}
-          className="mt-4 rounded-lg bg-red-700 px-4 py-2 font-medium text-white hover:bg-red-800 disabled:cursor-not-allowed disabled:opacity-50"
+          disabled={isDeleting || isSaving}
+          className="mt-4 rounded-lg bg-red-700 px-4 py-3 text-sm font-medium text-white hover:bg-red-800 disabled:cursor-not-allowed disabled:opacity-50"
         >
           {isDeleting ? "Deleting..." : "Delete Client"}
         </button>
-
-        {deleteMessage && (
-          <p className="mt-3 text-sm text-red-800">
-            {deleteMessage}
-          </p>
-        )}
-      </div>
-    </>
+      </section>
+    </div>
   )
 }
