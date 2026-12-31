@@ -1,6 +1,7 @@
 
 "use client"
 
+import HairAssessmentManager from "@/components/assessments/HairAssessmentManager"
 import { useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
@@ -369,10 +370,16 @@ export default function ClientProfileManager({
         )}
 
         {activeTab === "hair" && (
-          <ClientHairProfile
-            form={form}
-            onChange={updateField}
-          />
+          <div className="space-y-6">
+            <ClientHairProfile
+              form={form}
+              onChange={updateField}
+            />
+
+          <HairAssessmentManager
+            clientId={initialClient.id}
+            />
+          </div>
         )}
 
         {/* Keep Products mounted when switching tabs */}
